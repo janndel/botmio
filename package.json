@@ -13,11 +13,15 @@
   },
   "dependencies": {
     "@itsliaaa/baileys": "^0.5.6",
+    "@napi-rs/image": "^1.16.0",
     "axios": "^1.20.0",
+    "better-sqlite3": "^13.2.0",
     "dotenv": "^18.0.6",
     "express": "^5.2.1",
     "jimp": "^1.6.1",
     "node-webpmux": "^3.2.1",
-    "pino": "^10.4.0"
+    "pino": "^10.4.0",
+    "sharp": "^0.35.6",
+    "ws": "^8.23.1"
   }
 }

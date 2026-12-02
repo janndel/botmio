@@ -63,7 +63,11 @@ function ejecutar(cmd, timeout = 120000) {
 }
 
 async function enviarStickerConAudio(sock, chatId, stickerBuffer, audioBuffer, replyOpts) {
-    const opts = { upload: sock.waUploadToServer, logger: sock.logger };
+    const opts = {
+        upload: sock.waUploadToServer,
+        logger: sock.logger,
+        mediaUploadTimeoutMs: 300000
+    };
 
     const { stickerMessage } = await prepareWAMessageMedia({ sticker: stickerBuffer }, opts);
     const { audioMessage } = await prepareWAMessageMedia({
@@ -79,7 +83,7 @@ async function enviarStickerConAudio(sock, chatId, stickerBuffer, audioBuffer, r
         quoted: replyOpts?.quoted
     });
 
-    await sock.relayMessage(chatId, fullMsg.message, { messageId: fullMsg.key.id });
+    await sock.relayMessage(chatId, fullMsg.message, { messageId: fullMsg.key.id, ...replyOpts });
     return fullMsg;
 }
 
@@ -87,6 +91,7 @@ module.exports = {
     name: 'sticker',
     alias: ['s', 'stiker'],
     desc: 'Crea sticker (respondiendo a imagen, video o sticker; videos con audio).',
+    timeout: 1800000,
     async execute(sock, msg, args, { chatId, downloadMediaMessage }) {
         const ctx = msg.message?.extendedTextMessage?.contextInfo;
         const quoted = ctx?.quotedMessage;
@@ -95,6 +100,7 @@ module.exports = {
         const tipo = media?.stickerMessage ? 'sticker'
             : media?.imageMessage ? 'image'
             : media?.videoMessage ? 'video'
+            : media?.audioMessage ? 'audio'
             : null;
 
         if (!tipo) {
@@ -174,13 +180,37 @@ module.exports = {
                 const stickerBuffer = fs.readFileSync(outputPath);
                 const audioBuffer = fs.readFileSync(audioPath);
 
-                try {
-                    await enviarStickerConAudio(sock, chatId, stickerBuffer, audioBuffer, replyOpts);
-                    console.log('✅ Sticker con audio enviado');
-                } catch (e) {
-                    console.error('⚠️ Falló el sticker con audio, enviando sin audio:', e.message);
-                    await sock.sendMessage(chatId, { sticker: stickerBuffer }, replyOpts);
-                    console.log('✅ Sticker animado enviado (sin audio)');
+                let enviadoConAudio = false;
+                let ultimoErrorAudio;
+                for (let intento = 1; intento <= 3; intento++) {
+                    try {
+                        await enviarStickerConAudio(sock, chatId, stickerBuffer, audioBuffer, replyOpts);
+                        enviadoConAudio = true;
+                        console.log(`✅ Sticker con audio enviado (intento ${intento})`);
+                        break;
+                    } catch (e) {
+                        ultimoErrorAudio = e;
+                        console.error(`⚠️ Intento ${intento} falló el sticker con audio:`, e.message);
+                        if (intento === 3) break;
+                    }
+                }
+                if (!enviadoConAudio) {
+                    console.error('⚠️ Falló el sticker con audio, enviando sin audio:', ultimoErrorAudio?.message, ultimoErrorAudio?.stack);
+                    try {
+                        await sock.sendMessage(chatId, { sticker: stickerBuffer }, replyOpts);
+                        console.log('✅ Sticker animado enviado (sin audio)');
+                        return;
+                    } catch (e2) {
+                        console.error('⚠️ Falló el sticker sin audio, enviando sticker estítico:', e2.message);
+                        const staticPath = path.join(tmpDir, `static_${stamp}.webp`);
+                        await ejecutar(
+                            `ffmpeg -i "${inputPath}" -vf "${filtro}" -c:v libwebp -lossless 0 -q:v 80 -pix_fmt yuva420p "${staticPath}" -y`
+                        );
+                        await addMetadata(staticPath, packData.nombre, packData.autor);
+                        await sock.sendMessage(chatId, { sticker: fs.readFileSync(staticPath) }, replyOpts);
+                        console.log('✅ Sticker enviado (fallback estítico)');
+                        return;
+                    }
                 }
                 return;
             }
@@ -199,7 +229,7 @@ module.exports = {
             await sock.sendMessage(chatId, { sticker: stickerBuffer }, replyOpts);
             console.log('✅ Sticker enviado con firma');
         } catch (error) {
-            console.error('Error creando sticker:', error.message);
+            console.error('Error creando sticker:', error.message, error.stack);
             await sock.sendMessage(chatId, { text: '❌ No se pudo crear el sticker.' });
         } finally {
             for (const p of [inputPath, outputPath, audioPath]) {

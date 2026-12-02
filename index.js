@@ -694,8 +694,11 @@ async function startBot() {
             } else if (connection === 'close') {
                 estadoBot.conectado = false;
                 ownerAlerts.setSock(null);
-                const sc = lastDisconnect?.error?.output?.statusCode;
+                const errCerrada = lastDisconnect?.error;
+                const sc = errCerrada?.output?.statusCode;
                 console.log(`❌ Cerrada. Código: ${sc}`);
+                console.log(`❌ Motivo: ${errCerrada?.message || 'sin detalle'}`);
+                if (errCerrada?.data) console.log(`❌ Data: ${JSON.stringify(errCerrada.data)?.slice(0, 400)}`);
                 if (sc === DisconnectReason.loggedOut) {
                     console.log('🚪 Sesión cerrada por WhatsApp. Reiniciando proceso para re-vincular...');
                     setTimeout(() => process.exit(1), 5000);
@@ -714,7 +717,7 @@ async function startBot() {
             if (!estadoBot.conectado) return;
             try {
                 const ws = sock.ws;
-                if (ws && ws.readyState !== 1) throw new Error('socket cerrado');
+                if (ws && !ws.isOpen) throw new Error('socket cerrado');
             } catch (e) {
                 clearInterval(watchdog);
                 try { sock.end(undefined); } catch (e) {}
