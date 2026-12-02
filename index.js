@@ -663,15 +663,18 @@ async function startBot() {
         if (!sock.authState.creds.registered && Date.now() - ultimoPairing > PAIRING_COOLDOWN) {
             ultimoPairing = Date.now();
             console.log('⏳ Esperando conexión para pedir el código...');
-            await esperarConexion(sock, 90000);
-            try {
-                const codigo = await sock.requestPairingCode(config.numeroTelefono);
-                console.log(`\n🔑 CÓDIGO DE VINCULACIÓN (${config.numeroTelefono}): ${codigo}\n`);
-                console.log('📱 WhatsApp → Ajustes → Dispositivos vinculados → Vincular con número de teléfono\n');
-                await enviarCodigoVinculacion(sock, config.numeroTelefono, codigo);
-            } catch (e) {
-                console.log(`❌ No se pudo generar el código: ${e.message}`);
-                ultimoPairing = 0;
+            const sockAbierto = await esperarConexion(sock, 90000);
+            if (sockAbierto) {
+                try {
+                    if (sock.authState.creds) sock.authState.creds.pairingCode = undefined;
+                    const codigo = await sock.requestPairingCode(config.numeroTelefono);
+                    console.log(`\n🔑 CÓDIGO DE VINCULACIÓN (${config.numeroTelefono}): ${codigo}\n`);
+                    console.log('📱 WhatsApp → Ajustes → Dispositivos vinculados → Vincular con número de teléfono\n');
+                    await enviarCodigoVinculacion(sock, config.numeroTelefono, codigo);
+                } catch (e) {
+                    console.log(`❌ No se pudo generar el código: ${e.message}`);
+                    ultimoPairing = 0;
+                }
             }
         }
 
