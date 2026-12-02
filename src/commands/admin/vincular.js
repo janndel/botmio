@@ -1,4 +1,4 @@
-const { writeJsonAtomic } = require('../../lib/json-store');
+const { readJson, writeJsonAtomic } = require('../../lib/json-store');
 const fs = require('fs');
 const path = require('path');
 
@@ -19,17 +19,18 @@ module.exports = {
         }
 
         const numero = args[0].replace(/[^0-9]/g, '');
-        const senderNum = (msg.key.participant || msg.key.remoteJid).split('@')[0];
+        const senderNum = (msg.key.participant || msg.key.remoteJid).split('@')[0].split(':')[0];
 
         // Verificar que tenga activación pendiente
-        const data = JSON.parse(fs.readFileSync(SUBBOTS_FILE, 'utf8'));
-        if (!data.activos[senderNum]) {
+        const data = readJson(SUBBOTS_FILE, { activos: {}, clavesUsadas: [] });
+        const activacion = data.activos && data.activos[senderNum];
+        if (!activacion) {
             return await sock.sendMessage(chatId, {
                 text: '⚠️ Primero usa ,subbot <clave> para validar tu licencia.'
             });
         }
 
-        if (data.activos[senderNum].estado !== 'pendiente') {
+        if (activacion.estado !== 'pendiente') {
             return await sock.sendMessage(chatId, {
                 text: '⚠️ Ya tienes un sub-bot vinculado. Si necesitas uno nuevo, contacta al dueño.'
             });

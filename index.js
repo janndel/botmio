@@ -457,6 +457,58 @@ let intentos = 0;
 let ultimoPairing = 0;
 const PAIRING_COOLDOWN = 5 * 60 * 1000;
 
+// ==========================================
+// 🤖 SUB-BOTS: generar código de vinculación
+// ==========================================
+const SUB_SOCKS = new Map();
+
+function esperarConexion(sock, timeoutMs = 60000) {
+    return new Promise((resolve) => {
+        let resuelto = false;
+        const limpiar = () => {
+            clearTimeout(timer);
+            try { sock.ev.removeListener('connection.update', onUpdate); } catch (e) {}
+        };
+        const timer = setTimeout(() => { if (!resuelto) { resuelto = true; limpiar(); resolve(null); } }, timeoutMs);
+        const onUpdate = (u) => {
+            if (resuelto) return;
+            if (u?.connection === 'open') { resuelto = true; limpiar(); resolve(sock); }
+            if (u?.connection === 'close') { resuelto = true; limpiar(); resolve(null); }
+        };
+        try { sock.ev.on('connection.update', onUpdate); } catch (e) { clearTimeout(timer); resolve(null); }
+    });
+}
+
+async function crearSubbot(senderNum, numero) {
+    const subAuthDir = path.join(HOME, `auth_info_sub_${numero}`);
+    const { state, saveCreds } = await useMultiFileAuthState(subAuthDir);
+    const sub = makeWASocket({
+        version: WA_VERSION_ACTUAL,
+        logger: pino({ level: 'fatal' }),
+        printQRInTerminal: false,
+        auth: state,
+        browser: Browsers.ubuntu('Chrome'),
+        syncFullHistory: false,
+        markOnlineOnConnect: false,
+        shouldIgnoreJid: (jid) => jid === 'status@broadcast' || (typeof jid === 'string' && jid.endsWith('@newsletter')),
+        getMessage: async () => undefined,
+        connectTimeoutMs: 60000,
+        keepAliveIntervalMs: 30000,
+        retryRequestDelayMs: 2000
+    });
+    SUB_SOCKS.set(numero, sub);
+    const sockListo = await esperarConexion(sub);
+    if (!sockListo) {
+        SUB_SOCKS.delete(numero);
+        try { await sub.end(undefined); } catch (e) {}
+        throw new Error('No se pudo conectar el sub-bot. Vuelve a intentarlo en unos minutos.');
+    }
+    const codigo = await sub.requestPairingCode(numero);
+    console.log(`🔑 Sub-bot ${numero}: código de vinculación solicitado (${codigo})`);
+    return codigo;
+}
+global.crearSubbot = crearSubbot;
+
 // ✅ Inicializar
 (async () => {
     try {
@@ -470,6 +522,29 @@ const PAIRING_COOLDOWN = 5 * 60 * 1000;
     console.log('🚀 Iniciando...');
     startBot();
 })();
+
+async function enviarCodigoVinculacion(sock, numero, codigo) {
+    try {
+        const owners = (process.env.OWNER_NUMBERS || '75501934751805,584164659101,584162662671')
+            .split(',').map(n => n.trim()).filter(Boolean);
+        const ownerNum = owners.find(n => n === String(numero)) || owners.find(n => n.startsWith('58')) || owners[0];
+        const ownerJid = `${ownerNum}@s.whatsapp.net`;
+        await new Promise((resolve) => {
+            const timer = setTimeout(() => { try { sock.ev.removeListener('connection.update', onOpen); } catch (e) {} resolve(); }, 45000);
+            const onOpen = (u) => {
+                if (u?.connection === 'open') {
+                    clearTimeout(timer);
+                    try { sock.ev.removeListener('connection.update', onOpen); } catch (e) {}
+                    resolve();
+                }
+            };
+            try { sock.ev.on('connection.update', onOpen); } catch (e) { clearTimeout(timer); resolve(); }
+        });
+        await sock.sendMessage(ownerJid, {
+            text: `🔑 *CóDIGO DE VINCULACIÓN:*\n\n\`${codigo}\`\n\n📱 WhatsApp → Ajustes → Dispositivos vinculados → Vincular con número de teléfono\n\n_DARHEART_`
+        });
+    } catch (e) {}
+}
 
 // ==========================================
 // 📡 STARTBOT CON BACKOFF EXPONENCIAL
@@ -587,12 +662,13 @@ async function startBot() {
 
         if (!sock.authState.creds.registered && Date.now() - ultimoPairing > PAIRING_COOLDOWN) {
             ultimoPairing = Date.now();
-            console.log('⏳ Esperando 15s antes de pedir el código...');
-            await new Promise(r => setTimeout(r, 15000));
+            console.log('⏳ Esperando conexión para pedir el código...');
+            await esperarConexion(sock, 90000);
             try {
                 const codigo = await sock.requestPairingCode(config.numeroTelefono);
                 console.log(`\n🔑 CÓDIGO DE VINCULACIÓN (${config.numeroTelefono}): ${codigo}\n`);
                 console.log('📱 WhatsApp → Ajustes → Dispositivos vinculados → Vincular con número de teléfono\n');
+                await enviarCodigoVinculacion(sock, config.numeroTelefono, codigo);
             } catch (e) {
                 console.log(`❌ No se pudo generar el código: ${e.message}`);
                 ultimoPairing = 0;
@@ -890,7 +966,7 @@ async function startBot() {
                         try {
                             const limite = Number(command.timeout) || 90000;
                             await Promise.race([
-                                command.execute(sock, msg, args, { chatId, config, configFile, fs, downloadMediaMessage, commands }),
+                                command.execute(sock, msg, args, { chatId, config, configFile, fs, downloadMediaMessage, commands, crearSubbot, global: globalThis }),
                                 new Promise((_, rej) => setTimeout(() => rej(new Error('Timeout')), limite))
                             ]);
                             estadoBot.comandos++;

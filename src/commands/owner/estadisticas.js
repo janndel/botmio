@@ -27,7 +27,9 @@ module.exports = {
         const numGruposConfig = Object.keys(config).length;
         const numGruposActivos = Object.keys(activos).length;
         const numMuteados = Object.keys(muteados).length;
-        const numSolicitudes = (subbots.solicitudes || []).length;
+        const subEntradas = Object.entries(subbots.activos || {});
+        const numSolicitudes = subEntradas.filter(([, info]) => info.estado === 'pendiente').length;
+        const numSubbotsActivos = subEntradas.filter(([, info]) => info.estado === 'activo').length;
 
         let totalMensajes = 0;
         for (const grupo of Object.values(activos)) {
@@ -56,6 +58,7 @@ module.exports = {
             `└─ Muteados: *${numMuteados}*\n\n` +
             `💬 *Mensajes contados:* *${totalMensajes}*\n\n` +
             `🤖 *Sub-bots:*\n` +
+            `├─ Activos: *${numSubbotsActivos}*\n` +
             `└─ Solicitudes: *${numSolicitudes}*`;
 
         await sock.sendMessage(chatId, { text: texto });
